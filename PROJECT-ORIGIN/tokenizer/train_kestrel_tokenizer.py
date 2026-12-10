@@ -1,4 +1,3 @@
-
 import json
 from pathlib import Path
 
@@ -14,28 +13,48 @@ SPECIAL_TOKENS = ["[PAD]", "[UNK]", "[BOS]", "[EOS]"]
 
 
 def load_approved_hashes():
+    if not RIGHTS_FILE.exists():
+        raise FileNotFoundError(RIGHTS_FILE)
+
     approved = set()
 
     with RIGHTS_FILE.open(encoding="utf-8") as file:
-        for line in file:
-            record = json.loads(line)
+        for line_number, line in enumerate(file, start=1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"Invalid rights registry JSON at line {line_number}"
+                ) from error
 
-            if record.get("approved_for_training") is True:
-                approved.add(record.get("content_hash"))
+            if (
+                record.get("approved_for_training") is True
+                and record.get("rights_review_status") == "APPROVED"
+                and record.get("content_hash")
+            ):
+                approved.add(record["content_hash"])
 
     return approved
 
 
 def approved_texts(approved_hashes):
     with DATA_FILE.open(encoding="utf-8") as file:
-        for line in file:
-            record = json.loads(line)
+        for line_number, line in enumerate(file, start=1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"Invalid dataset JSON at line {line_number}"
+                ) from error
 
             fingerprint = (
                 record.get("deduplication_hash")
                 or record.get("content_hash")
             )
-
             text = record.get("text", "")
 
             if fingerprint in approved_hashes and isinstance(text, str):
@@ -55,8 +74,8 @@ def main():
 
     if not approved:
         raise SystemExit(
-            "No approved training documents found. "
-            "Tokenizer training is blocked until licensed data is available."
+            "No documents have both APPROVED rights status and "
+            "approved_for_training=true. Tokenizer training is blocked."
         )
 
     documents = list(approved_texts(approved))
@@ -68,7 +87,6 @@ def main():
     print(f"Target vocabulary: {VOCAB_SIZE}")
 
     tokenizer = Tokenizer(models.BPE(unk_token="[UNK]"))
-
     tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(
         add_prefix_space=False
     )
@@ -87,6 +105,7 @@ def main():
         length=len(documents),
     )
 
+    OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     tokenizer.save(str(OUTPUT_FILE))
 
     print("\nTOKENIZER TRAINING COMPLETED")
