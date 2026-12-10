@@ -113,7 +113,7 @@ python data/check_training_readiness.py
 ```
 
 The preflight checks explicit rights approvals, tokenizer availability, split
-integrity, train/validation overlap, and whether each split contains enough
+integrity and overlap across all splits, and whether each split contains enough
 approved tokens to form at least one full training block. It writes
 `data/manifests/training_readiness_report.json`. A failed check exits with a
 non-zero status and lists the blockers. It does not change data or start training.
