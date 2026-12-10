@@ -61,12 +61,27 @@ def canonical_hash(text):
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
 
 
-def load_rights(path):
+def load_rights(path, source_name):
     records = defaultdict(list)
     if not path.exists():
         return records
 
     for record in read_jsonl(path):
+        # The combined output registry is also written to the historical
+        # FineWeb registry path. On later runs, unwrap only the original
+        # FineWeb source records embedded in provenance. Never treat a prior
+        # combined/manual approval as fresh source-registry approval.
+        provenance = record.get("provenance")
+        if isinstance(provenance, list):
+            for item in provenance:
+                if item.get("source_name") != source_name:
+                    continue
+                for source_record in item.get("rights_records", []):
+                    fingerprint = source_record.get("content_hash")
+                    if fingerprint:
+                        records[fingerprint].append(source_record)
+            continue
+
         fingerprint = record.get("content_hash")
         if fingerprint:
             records[fingerprint].append(record)
@@ -127,7 +142,7 @@ def main():
     # the FineWeb registry is also the output path, so it must be loaded first.
     source_rights = {}
     for source in SOURCES:
-        source_rights[source["name"]] = load_rights(source["rights"])
+        source_rights[source["name"]] = load_rights(source["rights"], source["name"])
     manual_decisions = load_manual_decisions()
 
     merged = {}
