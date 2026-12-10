@@ -1,19 +1,16 @@
-name: Sync Data and Train
-on: [push]
+name: Legacy Data Sync (manual only)
+
+# The old src/load_data.py entry point is no longer present in this repository.
+# Keep this workflow manual until the legacy pipeline is deliberately migrated.
+on:
+  workflow_dispatch:
 
 jobs:
-  prepare-and-train:
+  legacy-notice:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Install dependencies
-        run: pip install datasets pyyaml
-
-      - name: Run data loader
-        run: python src/load_data.py
+      - name: Explain current pipeline location
+        run: |
+          echo "The legacy src/load_data.py pipeline has been retired."
+          echo "Use the maintained data pipeline under PROJECT-ORIGIN/data/ from Codespaces."
+          echo "This workflow intentionally does not download data or start model training."
