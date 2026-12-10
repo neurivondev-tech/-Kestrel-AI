@@ -1,0 +1,264 @@
+"""
+Prepare one unified KESTREL corpus from the project's candidate datasets.
+
+This script does NOT grant training rights. It preserves existing review
+decisions, treats missing/conflicting provenance as unapproved, and writes
+a normalized candidate corpus plus a combined rights registry.
+
+Run from PROJECT-ORIGIN:
+    python data/prepare_training_corpus.py
+"""
+
+import hashlib
+import json
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Each candidate source is paired with the registry that records its review.
+SOURCES = [
+    {
+        "name": "fineweb",
+        "data": ROOT / "data/processed/fineweb_unique.jsonl",
+        "rights": ROOT / "data/manifests/rights_registry.jsonl",
+    },
+    {
+        "name": "common_corpus_public",
+        "data": ROOT / "data/raw/common_corpus_public_candidates.jsonl",
+        "rights": ROOT / "data/manifests/common_corpus_public_rights_registry.jsonl",
+    },
+    {
+        "name": "common_corpus",
+        "data": ROOT / "data/raw/common_corpus_candidates.jsonl",
+        "rights": ROOT / "data/manifests/common_corpus_rights_registry.jsonl",
+    },
+]
+
+OUTPUT_DATA = ROOT / "data/processed/training_candidates.jsonl"
+OUTPUT_RIGHTS = ROOT / "data/manifests/rights_registry.jsonl"
+REPORT = ROOT / "data/manifests/training_corpus_report.json"
+
+
+def read_jsonl(path):
+    if not path.exists():
+        return
+    with path.open("r", encoding="utf-8") as handle:
+        for line_number, line in enumerate(handle, start=1):
+            if not line.strip():
+                continue
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"Invalid JSON in {path} at line {line_number}"
+                ) from error
+
+
+def canonical_hash(text):
+    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+
+def load_rights(path):
+    records = defaultdict(list)
+    if not path.exists():
+        return records
+
+    for record in read_jsonl(path):
+        fingerprint = record.get("content_hash")
+        if fingerprint:
+            records[fingerprint].append(record)
+    return records
+
+
+def explicitly_approved(record):
+    return (
+        record.get("approved_for_training") is True
+        and record.get("rights_review_status") == "APPROVED"
+    )
+
+
+def main():
+    print("=" * 64)
+    print("KESTREL — UNIFIED TRAINING CORPUS PREPARATION")
+    print("=" * 64)
+
+    # Read every registry before writing the combined registry. In particular,
+    # the FineWeb registry is also the output path, so it must be loaded first.
+    source_rights = {}
+    for source in SOURCES:
+        source_rights[source["name"]] = load_rights(source["rights"])
+
+    merged = {}
+    source_counts = Counter()
+    missing_registry = Counter()
+    invalid_records = Counter()
+
+    for source in SOURCES:
+        data_path = source["data"]
+        source_name = source["name"]
+
+        if not data_path.exists():
+            print(f"Skipping absent source: {data_path.relative_to(ROOT)}")
+            continue
+
+        rights_index = source_rights[source_name]
+
+        for record in read_jsonl(data_path):
+            text = record.get("text")
+            if not isinstance(text, str) or not text.strip():
+                invalid_records[source_name] += 1
+                continue
+
+            fingerprint = canonical_hash(text)
+            supplied_hash = (
+                record.get("deduplication_hash")
+                or record.get("content_hash")
+            )
+
+            # The text itself is authoritative for identity. A stale or
+            # mismatching supplied hash is recorded and never used to approve.
+            hash_matches = supplied_hash == fingerprint
+            matched_rights = rights_index.get(fingerprint, [])
+
+            provenance = {
+                "source_name": source_name,
+                "source_dataset": record.get("source_dataset"),
+                "source_id": record.get("source_id"),
+                "source_url": record.get("url") or record.get("source_url"),
+                "declared_license": record.get("license"),
+                "hash_matches_source_record": hash_matches,
+                "rights_records": matched_rights,
+            }
+
+            if not matched_rights:
+                missing_registry[source_name] += 1
+
+            entry = merged.setdefault(
+                fingerprint,
+                {
+                    "record": dict(record),
+                    "provenance": [],
+                },
+            )
+            entry["provenance"].append(provenance)
+            source_counts[source_name] += 1
+
+    OUTPUT_DATA.parent.mkdir(parents=True, exist_ok=True)
+    OUTPUT_RIGHTS.parent.mkdir(parents=True, exist_ok=True)
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
+
+    status_counts = Counter()
+    approved_count = 0
+    pending_count = 0
+
+    with OUTPUT_DATA.open("w", encoding="utf-8") as data_out, \
+         OUTPUT_RIGHTS.open("w", encoding="utf-8") as rights_out:
+
+        for fingerprint, entry in sorted(merged.items()):
+            record = entry["record"]
+            provenance = entry["provenance"]
+
+            # Approval is conservative: every known provenance for this exact
+            # text must have a matching hash and an explicit approval record.
+            provenance_approved = all(
+                item["hash_matches_source_record"]
+                and bool(item["rights_records"])
+                and all(explicitly_approved(r) for r in item["rights_records"])
+                for item in provenance
+            )
+
+            rights_status = (
+                "APPROVED" if provenance_approved else "REVIEW_REQUIRED"
+            )
+
+            if provenance_approved:
+                approved_count += 1
+            else:
+                pending_count += 1
+
+            status_counts[rights_status] += 1
+
+            normalized = dict(record)
+            normalized["content_hash"] = fingerprint
+            normalized["deduplication_hash"] = fingerprint
+            normalized["source_provenance"] = [
+                {
+                    "source_name": item["source_name"],
+                    "source_dataset": item["source_dataset"],
+                    "source_id": item["source_id"],
+                    "source_url": item["source_url"],
+                    "declared_license": item["declared_license"],
+                }
+                for item in provenance
+            ]
+            data_out.write(json.dumps(normalized, ensure_ascii=False) + "\n")
+
+            rights_record = {
+                "content_hash": fingerprint,
+                "rights_review_status": rights_status,
+                "approved_for_training": provenance_approved,
+                "commercial_use_approved": (
+                    provenance_approved
+                    and all(
+                        all(r.get("commercial_use_approved") is True for r in item["rights_records"])
+                        for item in provenance
+                    )
+                ),
+                "provenance": provenance,
+                "review_notes": (
+                    "Approval preserved from every matching source registry."
+                    if provenance_approved
+                    else "Training blocked: at least one provenance is missing, "
+                         "unverified, hash-mismatched, or not explicitly approved."
+                ),
+            }
+            rights_out.write(
+                json.dumps(rights_record, ensure_ascii=False) + "\n"
+            )
+
+    report = {
+        "project": "KESTREL AI",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "candidate_sources": {
+            source["name"]: {
+                "data_path": str(source["data"].relative_to(ROOT)),
+                "rights_path": str(source["rights"].relative_to(ROOT)),
+                "candidate_records_seen": source_counts[source["name"]],
+                "missing_rights_records": missing_registry[source["name"]],
+                "invalid_records": invalid_records[source["name"]],
+            }
+            for source in SOURCES
+        },
+        "unique_documents": len(merged),
+        "approved_for_training": approved_count,
+        "pending_or_blocked": pending_count,
+        "rights_status_counts": dict(status_counts),
+        "training_eligible": False,
+        "output_data": str(OUTPUT_DATA.relative_to(ROOT)),
+        "output_rights_registry": str(OUTPUT_RIGHTS.relative_to(ROOT)),
+        "policy": (
+            "No licence is inferred from dataset membership. Every provenance "
+            "must have a matching hash and explicit APPROVED status plus "
+            "approved_for_training=true. Conflicts fail closed."
+        ),
+    }
+
+    REPORT.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    print("\nCORPUS PREPARATION RESULTS")
+    for source_name in (item["name"] for item in SOURCES):
+        print(
+            f"{source_name}: {source_counts[source_name]} records | "
+            f"{missing_registry[source_name]} without matching rights record"
+        )
+    print(f"Unique documents: {len(merged)}")
+    print(f"Explicitly approved: {approved_count}")
+    print(f"Pending/blocked: {pending_count}")
+    print(f"Report: {REPORT}")
+    print("Training eligible: False (requires non-empty train and validation splits)")
+
+
+if __name__ == "__main__":
+    main()
