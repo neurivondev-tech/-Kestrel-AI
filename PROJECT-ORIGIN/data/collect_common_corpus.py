@@ -211,6 +211,11 @@ def main():
     url_found = sum(1 for item in partial_data if item.get("source_url"))
     url_missing = collected - url_found
     rights_preserved = 0
+    approved_count = sum(
+        1 for row in partial_rights
+        if row.get("approved_for_training") is True
+        and row.get("rights_review_status") == "APPROVED"
+    )
     license_counts = {}
     for item in partial_data:
         key = str(item.get("license", "")).strip().lower()
@@ -236,7 +241,7 @@ def main():
             "documents_without_original_http_url": url_missing,
             "prior_rights_records_preserved": rights_preserved,
             "rights_review_required": True,
-            "approved_for_training": 0,
+            "approved_for_training": approved_count,
             "data_file": str(OUTPUT.relative_to(ROOT)),
             "rights_registry": str(RIGHTS.relative_to(ROOT)),
             "checkpoint_data_file": str(data_checkpoint.relative_to(ROOT)),
@@ -322,6 +327,11 @@ def main():
                             rights = build_rights_record(item, prior)
                             if len(prior) == 1 and same_source_identity(prior[0], item):
                                 rights_preserved += 1
+                            if (
+                                rights.get("approved_for_training") is True
+                                and rights.get("rights_review_status") == "APPROVED"
+                            ):
+                                approved_count += 1
 
                             # Flush both rows immediately. If the runtime is
                             # terminated, the paired checkpoint can be resumed.
