@@ -61,6 +61,22 @@ def canonical_hash(text):
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
 
 
+def extract_http_source_url(record):
+    # Never treat an opaque identifier or archive shelfmark as a URL.
+    for field in ("source_url", "url", "original_url", "canonical_url", "document_url"):
+        value = record.get(field)
+        if isinstance(value, str):
+            value = value.strip()
+            if value.startswith(("https://", "http://")):
+                return value, field
+    identifier = record.get("source_identifier") or record.get("source_id")
+    if isinstance(identifier, str):
+        identifier = identifier.strip()
+        if identifier.startswith(("https://", "http://")):
+            return identifier, "source_identifier"
+    return None, None
+
+
 def load_rights(path, source_name):
     records = defaultdict(list)
     if not path.exists():
@@ -177,15 +193,18 @@ def main():
             hash_matches = supplied_hash == fingerprint
             matched_rights = rights_index.get(fingerprint, [])
 
+            source_url, source_url_field = extract_http_source_url(record)
             provenance = {
                 "source_name": source_name,
                 "source_dataset": record.get("source_dataset"),
                 "source_id": record.get("source_id"),
                 "source_identifier": (
-                    record.get("source_identifier") or record.get("source_id")
+                    record.get("source_identifier")
+                    or record.get("source_id")
+                    or record.get("identifier")
                 ),
-                "source_url": record.get("source_url"),
-                "source_url_field": record.get("source_url_field"),
+                "source_url": source_url,
+                "source_url_field": source_url_field,
                 "date": record.get("date"),
                 "source_metadata": record.get("source_metadata"),
                 "declared_license": record.get("license"),
