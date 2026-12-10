@@ -4,7 +4,7 @@ from pathlib import Path
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_FILE = ROOT / "data/processed/fineweb_unique.jsonl"
+DATA_FILE = ROOT / "data/processed/training_candidates.jsonl"
 RIGHTS_FILE = ROOT / "data/manifests/rights_registry.jsonl"
 OUTPUT_FILE = ROOT / "tokenizer/kestrel_n2_tokenizer.json"
 
@@ -17,7 +17,6 @@ def load_approved_hashes():
         raise FileNotFoundError(RIGHTS_FILE)
 
     approved = set()
-
     with RIGHTS_FILE.open(encoding="utf-8") as file:
         for line_number, line in enumerate(file, start=1):
             if not line.strip():
@@ -35,7 +34,6 @@ def load_approved_hashes():
                 and record.get("content_hash")
             ):
                 approved.add(record["content_hash"])
-
     return approved
 
 
@@ -48,7 +46,7 @@ def approved_texts(approved_hashes):
                 record = json.loads(line)
             except json.JSONDecodeError as error:
                 raise ValueError(
-                    f"Invalid dataset JSON at line {line_number}"
+                    f"Invalid candidate JSON at line {line_number}"
                 ) from error
 
             fingerprint = (
@@ -56,10 +54,9 @@ def approved_texts(approved_hashes):
                 or record.get("content_hash")
             )
             text = record.get("text", "")
-
             if fingerprint in approved_hashes and isinstance(text, str):
                 if text.strip():
-                    yield text
+                    yield text.strip()
 
 
 def main():
@@ -68,10 +65,12 @@ def main():
     print("=" * 55)
 
     if not DATA_FILE.exists() or not RIGHTS_FILE.exists():
-        raise SystemExit("Dataset or rights registry is missing.")
+        raise SystemExit(
+            "Unified candidate dataset or rights registry is missing. "
+            "Run 'python data/prepare_training_corpus.py' first."
+        )
 
     approved = load_approved_hashes()
-
     if not approved:
         raise SystemExit(
             "No documents have both APPROVED rights status and "
@@ -79,7 +78,6 @@ def main():
         )
 
     documents = list(approved_texts(approved))
-
     if not documents:
         raise SystemExit("No matching approved text documents found.")
 
@@ -87,9 +85,7 @@ def main():
     print(f"Target vocabulary: {VOCAB_SIZE}")
 
     tokenizer = Tokenizer(models.BPE(unk_token="[UNK]"))
-    tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(
-        add_prefix_space=False
-    )
+    tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
     tokenizer.decoder = decoders.ByteLevel()
 
     trainer = trainers.BpeTrainer(
