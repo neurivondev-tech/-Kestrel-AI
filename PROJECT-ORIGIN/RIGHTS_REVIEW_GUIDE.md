@@ -23,7 +23,24 @@ The queue is:
 The exporter appends missing hashes and preserves existing decisions. It
 creates only `REVIEW_REQUIRED` records. It never approves anything.
 
-## 2. Review each candidate
+## 2. Audit the source mix before reviewing
+
+Run:
+
+```bash
+python data/audit_training_sources.py
+```
+
+This writes `data/manifests/source_audit_report.json` and summarizes source
+collections, declared licence labels, open-type metadata, URL quality, and
+review-queue coverage. The corpus builder preserves source fields such as
+`collection`, `dataset_card`, `open_type`, `language`, `creator`, and
+`title` in each candidate's `source_provenance`.
+
+The audit is descriptive only. It does not establish that a collection or
+document is legally reusable and does not approve any training data.
+
+## 3. Review each candidate
 
 For each hash, inspect all entries in `source_provenance`. Check the original
 source and authoritative licence/permission evidence. Do not assume that a
@@ -33,7 +50,7 @@ If a document has multiple source provenances, review every listed source.
 If any source is unclear, conflicting, or lacks evidence, leave the decision
 as `REVIEW_REQUIRED` or mark it `REJECTED`.
 
-## 3. Record a decision
+## 4. Record a decision
 
 Only after a human has verified the relevant permission, edit that record.
 A valid training approval must include all of these fields:
@@ -68,7 +85,7 @@ Never fill the approval fields merely to make training start. The reviewer
 must verify that the permission covers the intended training use. Commercial
 use is a separate decision and remains false unless separately verified.
 
-## 4. Rebuild and verify
+## 5. Rebuild and verify
 
 After editing review records:
 
@@ -87,7 +104,7 @@ Rebuilding the corpus reads the separate decision ledger and does not overwrite
 it. The combined `rights_registry.jsonl` is generated output; edit the manual
 decision ledger, not the generated registry.
 
-## 5. Training gate
+## 6. Training gate
 
 Training remains blocked unless the generated registry explicitly records
 `rights_review_status = "APPROVED"` and
