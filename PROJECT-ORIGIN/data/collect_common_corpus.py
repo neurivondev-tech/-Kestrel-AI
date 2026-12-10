@@ -173,6 +173,23 @@ def main():
     partial_data = load_partial_records(data_checkpoint)
     partial_rights = load_partial_records(rights_checkpoint)
 
+    # Resume near the last durable scan checkpoint instead of repeatedly
+    # scanning the same prefix after an interrupted run.
+    previous_manifest = {}
+    if MANIFEST.exists():
+        try:
+            previous_manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            previous_manifest = {}
+    prior_scanned_total = 0
+    if (
+        previous_manifest.get("status") in {"RUNNING", "INTERRUPTED_OR_FAILED"}
+        and (data_checkpoint.exists() or rights_checkpoint.exists())
+    ):
+        prior_scanned_total = max(
+            0, int(previous_manifest.get("records_scanned_total", 0) or 0)
+        )
+
     if len(partial_data) != len(partial_rights):
         raise SystemExit(
             "Checkpoint mismatch: candidate and rights checkpoint counts differ. "
@@ -204,6 +221,7 @@ def main():
     # The completed registry is consulted only for newly collected hashes.
 
     scanned = 0
+    resume_skipped = 0
     skipped_license = 0
     skipped_language = 0
     skipped_short = 0
@@ -229,6 +247,8 @@ def main():
             "license_candidates": sorted(ALLOWED_LICENSES),
             "documents_collected": collected,
             "records_scanned_this_run": scanned,
+            "records_scanned_total": prior_scanned_total + scanned,
+            "resume_prefix_skipped": resume_skipped,
             "maximum_documents": MAX_DOCUMENTS,
             "maximum_scanned_per_run": MAX_SCANNED,
             "minimum_text_length": MIN_TEXT_LENGTH,
@@ -272,6 +292,14 @@ def main():
              rights_checkpoint.open("a", encoding="utf-8") as rights_file:
 
             for record in dataset:
+                if resume_skipped < prior_scanned_total:
+                    resume_skipped += 1
+                    if resume_skipped % 10000 == 0:
+                        print(
+                            f"Resuming: skipped {resume_skipped} previously scanned records"
+                        )
+                    continue
+
                 scanned += 1
                 language = str(record.get("language", "")).strip().lower()
                 license_name = str(record.get("license", "")).strip().lower()
@@ -364,7 +392,9 @@ def main():
         rights_checkpoint.replace(RIGHTS)
 
         manifest = current_manifest("COMPLETED")
-        manifest["records_scanned"] = scanned
+        manifest["records_scanned"] = prior_scanned_total + scanned
+        manifest["records_scanned_this_run"] = scanned
+        manifest["records_scanned_total"] = prior_scanned_total + scanned
         manifest["maximum_scanned"] = MAX_SCANNED
         manifest.pop("records_scanned_this_run", None)
         manifest.pop("maximum_scanned_per_run", None)
