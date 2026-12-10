@@ -292,6 +292,9 @@ def main():
              rights_checkpoint.open("a", encoding="utf-8") as rights_file:
 
             for record in dataset:
+                if collected >= MAX_DOCUMENTS:
+                    break
+
                 if resume_skipped < prior_scanned_total:
                     resume_skipped += 1
                     if resume_skipped % 10000 == 0:
