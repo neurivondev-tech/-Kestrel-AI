@@ -183,6 +183,15 @@ def main():
                 "source_id": record.get("source_id"),
                 "source_url": record.get("url") or record.get("source_url"),
                 "declared_license": record.get("license"),
+                # Preserve collection-level provenance for source review. These
+                # fields describe dataset metadata; they do not grant rights.
+                "collection": record.get("collection"),
+                "dataset_card": record.get("dataset_card"),
+                "open_type": record.get("open_type"),
+                "language": record.get("language"),
+                "language_type": record.get("language_type"),
+                "creator": record.get("creator"),
+                "title": record.get("title"),
                 "hash_matches_source_record": hash_matches,
                 "rights_records": matched_rights,
             }
@@ -249,6 +258,13 @@ def main():
                     "source_id": item["source_id"],
                     "source_url": item["source_url"],
                     "declared_license": item["declared_license"],
+                    "collection": item["collection"],
+                    "dataset_card": item["dataset_card"],
+                    "open_type": item["open_type"],
+                    "language": item["language"],
+                    "language_type": item["language_type"],
+                    "creator": item["creator"],
+                    "title": item["title"],
                 }
                 for item in provenance
             ]
