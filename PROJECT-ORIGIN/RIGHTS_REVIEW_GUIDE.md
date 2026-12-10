@@ -40,7 +40,20 @@ review-queue coverage. The corpus builder preserves source fields such as
 The audit is descriptive only. It does not establish that a collection or
 document is legally reusable and does not approve any training data.
 
-## 3. Review each candidate
+## 3. Group source research
+
+For a source-grouped review worksheet, follow
+[`SOURCE_REVIEW_WORKFLOW.md`](SOURCE_REVIEW_WORKFLOW.md) and run:
+
+```bash
+python data/export_source_review_queue.py
+```
+
+The output is `data/manifests/source_review_queue.jsonl`. It groups candidate
+provenance by source metadata for investigation only. It never approves data
+and does not replace the per-document decision ledger.
+
+## 4. Review each candidate
 
 For each hash, inspect all entries in `source_provenance`. Check the original
 source and authoritative licence/permission evidence. Do not assume that a
@@ -50,7 +63,7 @@ If a document has multiple source provenances, review every listed source.
 If any source is unclear, conflicting, or lacks evidence, leave the decision
 as `REVIEW_REQUIRED` or mark it `REJECTED`.
 
-## 4. Record a decision
+## 5. Record a decision
 
 Only after a human has verified the relevant permission, edit that record.
 A valid training approval must include all of these fields:
@@ -85,7 +98,7 @@ Never fill the approval fields merely to make training start. The reviewer
 must verify that the permission covers the intended training use. Commercial
 use is a separate decision and remains false unless separately verified.
 
-## 5. Rebuild and verify
+## 6. Rebuild and verify
 
 After editing review records:
 
@@ -104,7 +117,7 @@ Rebuilding the corpus reads the separate decision ledger and does not overwrite
 it. The combined `rights_registry.jsonl` is generated output; edit the manual
 decision ledger, not the generated registry.
 
-## 6. Run the training preflight
+## 7. Run the training preflight
 
 After rebuilding the corpus and splits, run:
 
@@ -118,7 +131,7 @@ approved tokens to form at least one full training block. It writes
 `data/manifests/training_readiness_report.json`. A failed check exits with a
 non-zero status and lists the blockers. It does not change data or start training.
 
-## 7. Training gate
+## 8. Training gate
 
 Training remains blocked unless the generated registry explicitly records
 `rights_review_status = "APPROVED"` and
