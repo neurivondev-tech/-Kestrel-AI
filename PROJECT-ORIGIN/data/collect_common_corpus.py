@@ -228,7 +228,10 @@ def main():
     skipped_duplicate = 0
     url_found = sum(1 for item in partial_data if item.get("source_url"))
     url_missing = collected - url_found
-    rights_preserved = 0
+    rights_preserved = (
+        int(previous_manifest.get("prior_rights_records_preserved", 0) or 0)
+        if prior_scanned_total else 0
+    )
     approved_count = sum(
         1 for row in partial_rights
         if row.get("approved_for_training") is True
@@ -399,7 +402,6 @@ def main():
         manifest["records_scanned_this_run"] = scanned
         manifest["records_scanned_total"] = prior_scanned_total + scanned
         manifest["maximum_scanned"] = MAX_SCANNED
-        manifest.pop("records_scanned_this_run", None)
         manifest.pop("maximum_scanned_per_run", None)
         manifest["checkpoint_data_file"] = None
         manifest["checkpoint_rights_file"] = None
