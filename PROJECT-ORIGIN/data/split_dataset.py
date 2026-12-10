@@ -1,18 +1,17 @@
-
 import json
 import random
 from pathlib import Path
 from datetime import datetime, timezone
 
-INPUT = Path("data/processed/fineweb_unique.jsonl")
-RIGHTS = Path("data/manifests/rights_registry.jsonl")
-OUTPUT_DIR = Path("data/splits")
-REPORT = Path("data/manifests/split_report.json")
+ROOT = Path(__file__).resolve().parent.parent
+INPUT = ROOT / "data/processed/fineweb_unique.jsonl"
+RIGHTS = ROOT / "data/manifests/rights_registry.jsonl"
+OUTPUT_DIR = ROOT / "data/splits"
+REPORT = ROOT / "data/manifests/split_report.json"
 
 SEED = 42
 TRAIN_RATIO = 0.80
 VALIDATION_RATIO = 0.10
-TEST_RATIO = 0.10
 
 
 def main():
@@ -26,8 +25,16 @@ def main():
     rights_by_hash = {}
 
     with RIGHTS.open("r", encoding="utf-8") as file:
-        for line in file:
-            record = json.loads(line)
+        for line_number, line in enumerate(file, start=1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"Invalid rights registry JSON at line {line_number}"
+                ) from error
+
             fingerprint = record.get("content_hash")
             if fingerprint:
                 rights_by_hash[fingerprint] = record
@@ -36,25 +43,32 @@ def main():
     blocked_documents = 0
 
     with INPUT.open("r", encoding="utf-8") as file:
-        for line in file:
-            record = json.loads(line)
+        for line_number, line in enumerate(file, start=1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"Invalid dataset JSON at line {line_number}"
+                ) from error
+
             fingerprint = (
                 record.get("deduplication_hash")
                 or record.get("content_hash")
             )
-
             rights = rights_by_hash.get(fingerprint)
 
             if (
                 rights
                 and rights.get("approved_for_training") is True
+                and rights.get("rights_review_status") == "APPROVED"
             ):
                 approved_documents.append(record)
             else:
                 blocked_documents += 1
 
     total = len(approved_documents)
-
     random.Random(SEED).shuffle(approved_documents)
 
     train_end = int(total * TRAIN_RATIO)
@@ -63,19 +77,16 @@ def main():
     splits = {
         "train": approved_documents[:train_end],
         "validation": approved_documents[train_end:validation_end],
-        "test": approved_documents[validation_end:]
+        "test": approved_documents[validation_end:],
     }
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     for name, documents in splits.items():
         path = OUTPUT_DIR / f"{name}.jsonl"
-
         with path.open("w", encoding="utf-8") as output:
             for record in documents:
-                output.write(
-                    json.dumps(record, ensure_ascii=False) + "\n"
-                )
+                output.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     report = {
         "project": "KESTREL AI",
@@ -86,11 +97,14 @@ def main():
         "validation_documents": len(splits["validation"]),
         "test_documents": len(splits["test"]),
         "random_seed": SEED,
-        "training_eligible": total > 0,
+        "training_eligible": (
+            len(splits["train"]) > 0 and len(splits["validation"]) > 0
+        ),
         "note": (
-            "Only explicitly rights-approved documents are included. "
-            "Source-level review and split leakage checks are still required."
-        )
+            "Only documents explicitly marked APPROVED and "
+            "approved_for_training are included. Source-level review "
+            "and split leakage checks are still required."
+        ),
     }
 
     REPORT.parent.mkdir(parents=True, exist_ok=True)
