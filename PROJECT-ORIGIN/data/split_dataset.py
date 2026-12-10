@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parent.parent
-INPUT = ROOT / "data/processed/fineweb_unique.jsonl"
+INPUT = ROOT / "data/processed/training_candidates.jsonl"
 RIGHTS = ROOT / "data/manifests/rights_registry.jsonl"
 OUTPUT_DIR = ROOT / "data/splits"
 REPORT = ROOT / "data/manifests/split_report.json"
@@ -20,10 +20,12 @@ def main():
     print("=" * 50)
 
     if not INPUT.exists() or not RIGHTS.exists():
-        raise FileNotFoundError("Dataset or rights registry missing.")
+        raise FileNotFoundError(
+            "Unified candidate dataset or combined rights registry is missing. "
+            "Run data/prepare_training_corpus.py first."
+        )
 
     rights_by_hash = {}
-
     with RIGHTS.open("r", encoding="utf-8") as file:
         for line_number, line in enumerate(file, start=1):
             if not line.strip():
@@ -34,13 +36,13 @@ def main():
                 raise ValueError(
                     f"Invalid rights registry JSON at line {line_number}"
                 ) from error
-
             fingerprint = record.get("content_hash")
             if fingerprint:
                 rights_by_hash[fingerprint] = record
 
     approved_documents = []
     blocked_documents = 0
+    seen_hashes = set()
 
     with INPUT.open("r", encoding="utf-8") as file:
         for line_number, line in enumerate(file, start=1):
@@ -50,7 +52,7 @@ def main():
                 record = json.loads(line)
             except json.JSONDecodeError as error:
                 raise ValueError(
-                    f"Invalid dataset JSON at line {line_number}"
+                    f"Invalid candidate JSON at line {line_number}"
                 ) from error
 
             fingerprint = (
@@ -64,6 +66,10 @@ def main():
                 and rights.get("approved_for_training") is True
                 and rights.get("rights_review_status") == "APPROVED"
             ):
+                if fingerprint in seen_hashes:
+                    blocked_documents += 1
+                    continue
+                seen_hashes.add(fingerprint)
                 approved_documents.append(record)
             else:
                 blocked_documents += 1
@@ -81,29 +87,27 @@ def main():
     }
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-
     for name, documents in splits.items():
         path = OUTPUT_DIR / f"{name}.jsonl"
         with path.open("w", encoding="utf-8") as output:
             for record in documents:
                 output.write(json.dumps(record, ensure_ascii=False) + "\n")
 
+    eligible = len(splits["train"]) > 0 and len(splits["validation"]) > 0
     report = {
         "project": "KESTREL AI",
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "input": str(INPUT.relative_to(ROOT)),
         "rights_approved_input_documents": total,
         "blocked_documents": blocked_documents,
         "training_documents": len(splits["train"]),
         "validation_documents": len(splits["validation"]),
         "test_documents": len(splits["test"]),
         "random_seed": SEED,
-        "training_eligible": (
-            len(splits["train"]) > 0 and len(splits["validation"]) > 0
-        ),
+        "training_eligible": eligible,
         "note": (
-            "Only documents explicitly marked APPROVED and "
-            "approved_for_training are included. Source-level review "
-            "and split leakage checks are still required."
+            "Only documents explicitly approved in the combined registry "
+            "are included. Source-level review and split leakage checks remain required."
         ),
     }
 
@@ -117,7 +121,7 @@ def main():
     print("Validation:", len(splits["validation"]))
     print("Testing:", len(splits["test"]))
     print("Report:", REPORT)
-    print("Training eligible:", report["training_eligible"])
+    print("Training eligible:", eligible)
 
 
 if __name__ == "__main__":
