@@ -125,18 +125,87 @@ def build_rights_record(item, previous_records):
     }
 
 
+def load_partial_records(path):
+    """Read a checkpoint file and reject incomplete/corrupt JSONL safely."""
+    records = []
+    if not path.exists():
+        return records
+    with path.open("r", encoding="utf-8") as handle:
+        for line_number, line in enumerate(handle, start=1):
+            if not line.strip():
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"Corrupt checkpoint {path} at line {line_number}. "
+                    "Preserve the file and inspect it before restarting."
+                ) from error
+    return records
+
+
+def write_manifest(manifest):
+    """Replace the manifest atomically so it is never half-written."""
+    temporary = MANIFEST.with_suffix(".json.tmp")
+    temporary.write_text(
+        json.dumps(manifest, indent=2),
+        encoding="utf-8",
+    )
+    temporary.replace(MANIFEST)
+
+
 def main():
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     RIGHTS.parent.mkdir(parents=True, exist_ok=True)
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
 
+    # A killed process must not truncate the last completed dataset. Work in
+    # checkpoint files, then replace final outputs only after full completion.
+    data_checkpoint = OUTPUT.with_suffix(OUTPUT.suffix + ".partial")
+    rights_checkpoint = RIGHTS.with_suffix(RIGHTS.suffix + ".partial")
+
     print("=" * 60)
     print("KESTREL — COMMON CORPUS DATA COLLECTOR")
     print("=" * 60)
-    print("\nConnecting to Common Corpus...")
+    print("\nLoading prior rights decisions and resumable checkpoints...")
 
-    # Preserve prior source-level review records before opening output files.
     existing_rights = read_existing_rights()
+    partial_data = load_partial_records(data_checkpoint)
+    partial_rights = load_partial_records(rights_checkpoint)
+
+    if len(partial_data) != len(partial_rights):
+        raise SystemExit(
+            "Checkpoint mismatch: candidate and rights checkpoint counts differ. "
+            "No checkpoint or final file was changed. Inspect the .partial files."
+        )
+
+    seen_hashes = set()
+    for index, (item, rights) in enumerate(zip(partial_data, partial_rights), start=1):
+        fingerprint = item.get("content_hash")
+        if not fingerprint or fingerprint != rights.get("content_hash"):
+            raise SystemExit(
+                f"Checkpoint mismatch at record {index}: content hashes differ. "
+                "No checkpoint or final file was changed."
+            )
+        if fingerprint in seen_hashes:
+            raise SystemExit(
+                f"Duplicate hash in checkpoint at record {index}. "
+                "No checkpoint or final file was changed."
+            )
+        seen_hashes.add(fingerprint)
+
+    collected = len(partial_data)
+    if collected > MAX_DOCUMENTS:
+        raise SystemExit(
+            f"Checkpoint already contains {collected} records, above MAX_DOCUMENTS={MAX_DOCUMENTS}."
+        )
+
+    # Resume rights preservation from both the prior completed registry and
+    # any records already written to the checkpoint.
+    for rights in partial_rights:
+        fingerprint = rights.get("content_hash")
+        if fingerprint:
+            existing_rights.setdefault(fingerprint, []).append(rights)
 
     dataset = load_dataset(
         "PleIAs/common_corpus",
@@ -144,150 +213,173 @@ def main():
         streaming=True,
     )
 
-    seen_hashes = set()
-    collected = 0
     scanned = 0
     skipped_license = 0
     skipped_language = 0
     skipped_short = 0
     skipped_duplicate = 0
-    url_found = 0
-    url_missing = 0
+    url_found = sum(1 for item in partial_data if item.get("source_url"))
+    url_missing = collected - url_found
     rights_preserved = 0
-
     license_counts = {}
+    for item in partial_data:
+        key = str(item.get("license", "")).strip().lower()
+        license_counts[key] = license_counts.get(key, 0) + 1
 
-    with OUTPUT.open("w", encoding="utf-8") as data_file, RIGHTS.open("w", encoding="utf-8") as rights_file:
+    def current_manifest(status, error=None):
+        result = {
+            "dataset": "PleIAs/common_corpus",
+            "status": status,
+            "language_filter": "English",
+            "license_candidates": sorted(ALLOWED_LICENSES),
+            "documents_collected": collected,
+            "records_scanned_this_run": scanned,
+            "maximum_documents": MAX_DOCUMENTS,
+            "maximum_scanned_per_run": MAX_SCANNED,
+            "minimum_text_length": MIN_TEXT_LENGTH,
+            "license_counts": license_counts,
+            "skipped_language_this_run": skipped_language,
+            "skipped_license_this_run": skipped_license,
+            "skipped_short_this_run": skipped_short,
+            "skipped_duplicate_this_run": skipped_duplicate,
+            "documents_with_original_http_url": url_found,
+            "documents_without_original_http_url": url_missing,
+            "prior_rights_records_preserved": rights_preserved,
+            "rights_review_required": True,
+            "approved_for_training": 0,
+            "data_file": str(OUTPUT.relative_to(ROOT)),
+            "rights_registry": str(RIGHTS.relative_to(ROOT)),
+            "checkpoint_data_file": str(data_checkpoint.relative_to(ROOT)),
+            "checkpoint_rights_file": str(rights_checkpoint.relative_to(ROOT)),
+            "provenance_policy": (
+                "identifier is retained as source_identifier/source_id. "
+                "source_url is populated only from an explicit HTTP(S) URL field "
+                "or when identifier itself is an HTTP(S) URL. All other original "
+                "metadata is retained in source_metadata. No rights are inferred."
+            ),
+        }
+        if error:
+            result["error"] = str(error)
+        return result
 
-        for record in dataset:
-            scanned += 1
-            language = str(record.get("language", "")).strip().lower()
-            license_name = str(record.get("license", "")).strip().lower()
+    # Mark the run before touching final outputs. A stale completed manifest
+    # can therefore never be mistaken for the current interrupted run.
+    write_manifest(current_manifest("RUNNING"))
 
-            if language != "english":
-                skipped_language += 1
-            elif license_name not in ALLOWED_LICENSES:
-                skipped_license += 1
-            else:
-                text = record.get("text", "")
+    try:
+        with data_checkpoint.open("a", encoding="utf-8") as data_file, \
+             rights_checkpoint.open("a", encoding="utf-8") as rights_file:
 
-                if not isinstance(text, str) or len(text.strip()) < MIN_TEXT_LENGTH:
-                    skipped_short += 1
+            for record in dataset:
+                scanned += 1
+                language = str(record.get("language", "")).strip().lower()
+                license_name = str(record.get("license", "")).strip().lower()
+
+                if language != "english":
+                    skipped_language += 1
+                elif license_name not in ALLOWED_LICENSES:
+                    skipped_license += 1
                 else:
-                    text = text.strip()
-                    content_hash = hashlib.sha256(
-                        text.encode("utf-8")
-                    ).hexdigest()
-
-                    if content_hash in seen_hashes:
-                        skipped_duplicate += 1
+                    text = record.get("text", "")
+                    if not isinstance(text, str) or len(text.strip()) < MIN_TEXT_LENGTH:
+                        skipped_short += 1
                     else:
-                        seen_hashes.add(content_hash)
-                        license_counts[license_name] = (
-                            license_counts.get(license_name, 0) + 1
-                        )
+                        text = text.strip()
+                        content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
 
-                        source_url, source_url_field = extract_source_url(record)
-                        if source_url:
-                            url_found += 1
+                        if content_hash in seen_hashes:
+                            skipped_duplicate += 1
                         else:
-                            url_missing += 1
+                            seen_hashes.add(content_hash)
+                            source_url, source_url_field = extract_source_url(record)
+                            url_found += int(bool(source_url))
+                            url_missing += int(not source_url)
 
-                        # Keep the complete non-text metadata supplied by the
-                        # dataset. Do not duplicate the document body here.
-                        source_metadata = {
-                            key: value
-                            for key, value in record.items()
-                            if key != "text"
-                        }
+                            source_metadata = {
+                                key: value for key, value in record.items()
+                                if key != "text"
+                            }
+                            item = {
+                                "text": text,
+                                "content_hash": content_hash,
+                                "deduplication_hash": content_hash,
+                                "source_dataset": "PleIAs/common_corpus",
+                                "source_id": record.get("identifier"),
+                                "source_identifier": record.get("identifier"),
+                                "source_url": source_url,
+                                "source_url_field": source_url_field,
+                                "collection": record.get("collection"),
+                                "open_type": record.get("open_type"),
+                                "license": record.get("license"),
+                                "date": record.get("date"),
+                                "title": record.get("title"),
+                                "creator": record.get("creator"),
+                                "language": record.get("language"),
+                                "language_type": record.get("language_type"),
+                                "word_count": record.get("word_count"),
+                                "token_count": record.get("token_count"),
+                                "source_metadata": source_metadata,
+                                "dataset_card": DATASET_CARD,
+                            }
 
-                        item = {
-                            "text": text,
-                            "content_hash": content_hash,
-                            "deduplication_hash": content_hash,
-                            "source_dataset": "PleIAs/common_corpus",
-                            "source_id": record.get("identifier"),
-                            "source_identifier": record.get("identifier"),
-                            "source_url": source_url,
-                            "source_url_field": source_url_field,
-                            "collection": record.get("collection"),
-                            "open_type": record.get("open_type"),
-                            "license": record.get("license"),
-                            "date": record.get("date"),
-                            "title": record.get("title"),
-                            "creator": record.get("creator"),
-                            "language": record.get("language"),
-                            "language_type": record.get("language_type"),
-                            "word_count": record.get("word_count"),
-                            "token_count": record.get("token_count"),
-                            "source_metadata": source_metadata,
-                            "dataset_card": DATASET_CARD,
-                        }
+                            prior = existing_rights.get(content_hash, [])
+                            rights = build_rights_record(item, prior)
+                            if len(prior) == 1 and same_source_identity(prior[0], item):
+                                rights_preserved += 1
 
-                        data_file.write(
-                            json.dumps(item, ensure_ascii=False) + "\n"
-                        )
+                            # Flush both rows immediately. If the runtime is
+                            # terminated, the paired checkpoint can be resumed.
+                            data_file.write(json.dumps(item, ensure_ascii=False) + "\n")
+                            rights_file.write(json.dumps(rights, ensure_ascii=False) + "\n")
+                            data_file.flush()
+                            rights_file.flush()
 
-                        prior = existing_rights.get(content_hash, [])
-                        rights = build_rights_record(item, prior)
-                        if (
-                            len(prior) == 1
-                            and same_source_identity(prior[0], item)
-                        ):
-                            rights_preserved += 1
+                            collected += 1
+                            license_counts[license_name] = license_counts.get(license_name, 0) + 1
 
-                        rights_file.write(
-                            json.dumps(rights, ensure_ascii=False) + "\n"
-                        )
+                            if collected % 25 == 0:
+                                write_manifest(current_manifest("RUNNING"))
+                                print(f"Checkpointed {collected} documents | scanned {scanned}")
 
-                        collected += 1
-                        if collected % 100 == 0:
-                            print(
-                                f"Collected {collected} documents | "
-                                f"Scanned {scanned}"
-                            )
+                if scanned % 1000 == 0:
+                    write_manifest(current_manifest("RUNNING"))
+                    print(f"Scanned {scanned} records | collected {collected}")
 
-            if collected >= MAX_DOCUMENTS or scanned >= MAX_SCANNED:
-                break
+                if collected >= MAX_DOCUMENTS or scanned >= MAX_SCANNED:
+                    break
 
-    manifest = {
-        "dataset": "PleIAs/common_corpus",
-        "language_filter": "English",
-        "license_candidates": sorted(ALLOWED_LICENSES),
-        "documents_collected": collected,
-        "records_scanned": scanned,
-        "maximum_documents": MAX_DOCUMENTS,
-        "maximum_scanned": MAX_SCANNED,
-        "minimum_text_length": MIN_TEXT_LENGTH,
-        "license_counts": license_counts,
-        "skipped_language": skipped_language,
-        "skipped_license": skipped_license,
-        "skipped_short": skipped_short,
-        "skipped_duplicate": skipped_duplicate,
-        "documents_with_original_http_url": url_found,
-        "documents_without_original_http_url": url_missing,
-        "prior_rights_records_preserved": rights_preserved,
-        "rights_review_required": True,
-        "approved_for_training": 0,
-        "data_file": str(OUTPUT.relative_to(ROOT)),
-        "rights_registry": str(RIGHTS.relative_to(ROOT)),
-        "provenance_policy": (
-            "identifier is retained as source_identifier/source_id. "
-            "source_url is populated only from an explicit HTTP(S) URL field "
-            "or when identifier itself is an HTTP(S) URL. All other original "
-            "metadata is retained in source_metadata. No rights are inferred."
-        ),
-    }
+        if collected == 0:
+            raise RuntimeError(
+                "No eligible documents were collected. Final output files were not replaced."
+            )
 
-    MANIFEST.write_text(
-        json.dumps(manifest, indent=2),
-        encoding="utf-8",
-    )
+        # Publish both complete files only after the streaming pass finishes.
+        data_checkpoint.replace(OUTPUT)
+        rights_checkpoint.replace(RIGHTS)
 
-    print("\n" + "=" * 60)
-    print("COLLECTION COMPLETED")
-    print("=" * 60)
-    print(json.dumps(manifest, indent=2))
+        manifest = current_manifest("COMPLETED")
+        manifest["records_scanned"] = scanned
+        manifest["maximum_scanned"] = MAX_SCANNED
+        manifest.pop("records_scanned_this_run", None)
+        manifest.pop("maximum_scanned_per_run", None)
+        manifest["checkpoint_data_file"] = None
+        manifest["checkpoint_rights_file"] = None
+        write_manifest(manifest)
+
+        print("\n" + "=" * 60)
+        print("COLLECTION COMPLETED")
+        print("=" * 60)
+        print(json.dumps(manifest, indent=2))
+
+    except Exception as error:
+        # Keep .partial files intact for diagnosis/resume. Never publish them
+        # as final training candidates after an incomplete run.
+        write_manifest(current_manifest("INTERRUPTED_OR_FAILED", error=error))
+        raise
+
+
+if __name__ == "__main__":
+    main()
 
 
 if __name__ == "__main__":
