@@ -139,9 +139,16 @@ def main():
                 f"{block_width}-token block at context length {args.context_length}."
             )
 
-    overlap = split_hashes.get("train", set()) & split_hashes.get("validation", set())
-    if overlap:
-        issues.append(f"Train/validation leakage: {len(overlap)} shared document hashes.")
+    split_names = ("train", "validation", "test")
+    overlap_counts = {}
+    for index, left_name in enumerate(split_names):
+        for right_name in split_names[index + 1:]:
+            overlap = split_hashes.get(left_name, set()) & split_hashes.get(right_name, set())
+            overlap_counts[f"{left_name}_vs_{right_name}"] = len(overlap)
+            if overlap:
+                issues.append(
+                    f"{left_name}/{right_name} leakage: {len(overlap)} shared document hashes."
+                )
 
     ready = not issues
     report = {
@@ -151,6 +158,7 @@ def main():
         "approved_rights_hashes": len(approved),
         "duplicate_rights_hashes": len(duplicate_rights),
         "splits": split_stats,
+        "split_overlap_counts": overlap_counts,
         "issues": issues,
         "note": "Read-only preflight. It does not approve data or start training.",
     }
@@ -168,7 +176,7 @@ def main():
             if tokenizer else
             f"{name}: {stats['approved_unique_documents']} approved documents | tokenizer unavailable"
         )
-    print(f"Train/validation overlap: {len(overlap)}")
+    print(f"Split overlap checks: {overlap_counts}")
     print(f"Training ready: {ready}")
     if issues:
         print("\nBLOCKERS:")
