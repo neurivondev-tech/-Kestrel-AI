@@ -181,7 +181,13 @@ def main():
                 "source_name": source_name,
                 "source_dataset": record.get("source_dataset"),
                 "source_id": record.get("source_id"),
-                "source_url": record.get("url") or record.get("source_url"),
+                "source_identifier": (
+                    record.get("source_identifier") or record.get("source_id")
+                ),
+                "source_url": record.get("source_url"),
+                "source_url_field": record.get("source_url_field"),
+                "date": record.get("date"),
+                "source_metadata": record.get("source_metadata"),
                 "declared_license": record.get("license"),
                 # Preserve collection-level provenance for source review. These
                 # fields describe dataset metadata; they do not grant rights.
@@ -256,7 +262,11 @@ def main():
                     "source_name": item["source_name"],
                     "source_dataset": item["source_dataset"],
                     "source_id": item["source_id"],
+                    "source_identifier": item["source_identifier"],
                     "source_url": item["source_url"],
+                    "source_url_field": item["source_url_field"],
+                    "date": item["date"],
+                    "source_metadata": item["source_metadata"],
                     "declared_license": item["declared_license"],
                     "collection": item["collection"],
                     "dataset_card": item["dataset_card"],
