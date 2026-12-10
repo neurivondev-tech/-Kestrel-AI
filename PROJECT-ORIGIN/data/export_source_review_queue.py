@@ -127,7 +127,7 @@ def main():
     print("KESTREL — GROUPED SOURCE REVIEW QUEUE")
     print("=" * 64)
     print(f"Source groups: {len(groups)}")
-    print(f"Candidate provenance rows: {sum(len(g['document_hashes']) for g in groups.values())}")
+    print(f"Group-document memberships: {sum(len(g['document_hashes']) for g in groups.values())}")
     print(f"Queue: {OUTPUT}")
     print("Every group remains REVIEW_REQUIRED.")
     print("This is a review index, not a legal determination or bulk-approval tool.")
