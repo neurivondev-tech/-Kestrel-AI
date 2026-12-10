@@ -157,8 +157,7 @@ def main():
 
     license_counts = {}
 
-    with OUTPUT.open("w", encoding="utf-8") as data_file, \\
-         RIGHTS.open("w", encoding="utf-8") as rights_file:
+    with OUTPUT.open("w", encoding="utf-8") as data_file, RIGHTS.open("w", encoding="utf-8") as rights_file:
 
         for record in dataset:
             scanned += 1
