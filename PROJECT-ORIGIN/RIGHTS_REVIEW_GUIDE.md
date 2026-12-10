@@ -104,7 +104,21 @@ Rebuilding the corpus reads the separate decision ledger and does not overwrite
 it. The combined `rights_registry.jsonl` is generated output; edit the manual
 decision ledger, not the generated registry.
 
-## 6. Training gate
+## 6. Run the training preflight
+
+After rebuilding the corpus and splits, run:
+
+```bash
+python data/check_training_readiness.py
+```
+
+The preflight checks explicit rights approvals, tokenizer availability, split
+integrity, train/validation overlap, and whether each split contains enough
+approved tokens to form at least one full training block. It writes
+`data/manifests/training_readiness_report.json`. A failed check exits with a
+non-zero status and lists the blockers. It does not change data or start training.
+
+## 7. Training gate
 
 Training remains blocked unless the generated registry explicitly records
 `rights_review_status = "APPROVED"` and
