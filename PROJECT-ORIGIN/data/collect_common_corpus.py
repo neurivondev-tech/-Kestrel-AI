@@ -200,18 +200,8 @@ def main():
             f"Checkpoint already contains {collected} records, above MAX_DOCUMENTS={MAX_DOCUMENTS}."
         )
 
-    # Resume rights preservation from both the prior completed registry and
-    # any records already written to the checkpoint.
-    for rights in partial_rights:
-        fingerprint = rights.get("content_hash")
-        if fingerprint:
-            existing_rights.setdefault(fingerprint, []).append(rights)
-
-    dataset = load_dataset(
-        "PleIAs/common_corpus",
-        split="train",
-        streaming=True,
-    )
+    # Checkpoint rows are already paired and will be retained verbatim.
+    # The completed registry is consulted only for newly collected hashes.
 
     scanned = 0
     skipped_license = 0
@@ -267,6 +257,12 @@ def main():
     write_manifest(current_manifest("RUNNING"))
 
     try:
+        dataset = load_dataset(
+            "PleIAs/common_corpus",
+            split="train",
+            streaming=True,
+        )
+
         with data_checkpoint.open("a", encoding="utf-8") as data_file, \
              rights_checkpoint.open("a", encoding="utf-8") as rights_file:
 
