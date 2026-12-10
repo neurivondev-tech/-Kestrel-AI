@@ -1,0 +1,11 @@
+{
+  "dataset": "PleIAs/common_corpus",
+  "language_filter": "English",
+  "license_filter": "CC0",
+  "documents_collected": 30,
+  "records_scanned": 69907,
+  "max_documents": 2000,
+  "max_scanned": 250000,
+  "rights_registry": "data/manifests/common_corpus_rights_registry.jsonl",
+  "data_file": "data/raw/common_corpus_cc0_en.jsonl"
+}

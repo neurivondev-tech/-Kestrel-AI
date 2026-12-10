@@ -1,0 +1,25 @@
+{
+  "dataset": "PleIAs/common_corpus",
+  "language_filter": "English",
+  "license_candidates": [
+    "cc0",
+    "public domain"
+  ],
+  "documents_collected": 2000,
+  "records_scanned": 13787,
+  "maximum_documents": 2000,
+  "maximum_scanned": 250000,
+  "minimum_text_length": 500,
+  "license_counts": {
+    "public domain": 1993,
+    "cc0": 7
+  },
+  "skipped_language": 10151,
+  "skipped_license": 1489,
+  "skipped_short": 147,
+  "skipped_duplicate": 0,
+  "rights_review_required": true,
+  "approved_for_training": 0,
+  "data_file": "data/raw/common_corpus_public_candidates.jsonl",
+  "rights_registry": "data/manifests/common_corpus_public_rights_registry.jsonl"
+}

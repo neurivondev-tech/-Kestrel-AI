@@ -1,0 +1,16 @@
+{
+  "project": "KESTREL AI",
+  "pipeline_version": "1.0.0",
+  "generated_at": "2026-12-08T14:10:25.793710+00:00",
+  "input": "data/raw/fineweb_sample.jsonl",
+  "total_documents": 500,
+  "valid_documents": 500,
+  "invalid_documents": 0,
+  "duplicate_documents": 0,
+  "missing_source_documents": 0,
+  "rights_unverified_documents": 500,
+  "quality_pass_rate": 100.0,
+  "rejection_reasons": {},
+  "training_eligible": false,
+  "note": "Quality validation does not establish copyright permission."
+}

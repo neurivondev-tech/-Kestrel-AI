@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Environment secrets
+.env
+.env.*
+
+# Unreviewed dataset contents
+PROJECT-ORIGIN/data/raw/
+PROJECT-ORIGIN/data/processed/
+PROJECT-ORIGIN/data/splits/
+
+# Temporary files
+*.tmp

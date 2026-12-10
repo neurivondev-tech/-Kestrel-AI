@@ -1,0 +1,16 @@
+{
+  "project": "KESTREL AI",
+  "pipeline_version": "1.0.0",
+  "dataset": "HuggingFaceFW/fineweb",
+  "configuration": "sample-10BT",
+  "revision": "main",
+  "collection_date": "2026-12-08T14:08:52.590142+00:00",
+  "documents_collected": 500,
+  "documents_scanned": 650,
+  "documents_rejected": 150,
+  "duplicates_skipped": 0,
+  "database_license": "ODC-BY-1.0",
+  "underlying_content_rights": "UNVERIFIED",
+  "approved_for_commercial_training": false,
+  "output": "data/raw/fineweb_sample.jsonl"
+}

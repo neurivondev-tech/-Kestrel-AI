@@ -1,0 +1,9 @@
+{
+  "project": "KESTREL AI",
+  "dataset": "HuggingFaceFW/fineweb",
+  "license": "ODC-BY-1.0",
+  "documents": 3000,
+  "duplicates_skipped": 0,
+  "max_chars": 12000,
+  "status": "initial_sample"
+}

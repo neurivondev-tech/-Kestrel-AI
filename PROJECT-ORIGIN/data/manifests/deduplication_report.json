@@ -1,0 +1,12 @@
+{
+  "project": "KESTREL AI",
+  "generated_at": "2026-12-08T14:12:09.662344+00:00",
+  "input_documents": 500,
+  "unique_documents": 500,
+  "duplicates_removed": 0,
+  "invalid_records": 0,
+  "registry_total_fingerprints": 500,
+  "output": "data/processed/fineweb_unique.jsonl",
+  "registry": "data/manifests/fingerprints.txt",
+  "training_eligible": false
+}

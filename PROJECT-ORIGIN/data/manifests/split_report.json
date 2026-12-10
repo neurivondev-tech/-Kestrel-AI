@@ -1,0 +1,12 @@
+{
+  "project": "KESTREL AI",
+  "generated_at": "2026-12-08T14:18:48.280677+00:00",
+  "rights_approved_input_documents": 0,
+  "blocked_documents": 500,
+  "training_documents": 0,
+  "validation_documents": 0,
+  "test_documents": 0,
+  "random_seed": 42,
+  "training_eligible": false,
+  "note": "Only explicitly rights-approved documents are included. Source-level review and split leakage checks are still required."
+}

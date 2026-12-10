@@ -1,0 +1,13 @@
+{
+  "project": "KESTREL AI",
+  "generated_at": "2026-12-08T14:17:15.692387+00:00",
+  "documents_registered": 500,
+  "rights_status_counts": {
+    "REVIEW_REQUIRED": 500
+  },
+  "approved_for_training": 0,
+  "pending_review": 500,
+  "commercial_use_approved": 0,
+  "registry": "data/manifests/rights_registry.jsonl",
+  "note": "No content is approved automatically."
+}
