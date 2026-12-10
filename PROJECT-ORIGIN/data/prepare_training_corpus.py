@@ -39,6 +39,7 @@ SOURCES = [
 OUTPUT_DATA = ROOT / "data/processed/training_candidates.jsonl"
 OUTPUT_RIGHTS = ROOT / "data/manifests/rights_registry.jsonl"
 REPORT = ROOT / "data/manifests/training_corpus_report.json"
+MANUAL_DECISIONS = ROOT / "data/manifests/manual_rights_decisions.jsonl"
 
 
 def read_jsonl(path):
@@ -79,6 +80,44 @@ def explicitly_approved(record):
     )
 
 
+def load_manual_decisions():
+    decisions = defaultdict(list)
+    if not MANUAL_DECISIONS.exists():
+        return decisions
+
+    for decision in read_jsonl(MANUAL_DECISIONS):
+        fingerprint = decision.get("content_hash")
+        if fingerprint:
+            decisions[fingerprint].append(decision)
+    return decisions
+
+
+def valid_manual_approval(decisions, fingerprint, provenance):
+    # Duplicate decisions for one hash are ambiguous and therefore fail closed.
+    matching = decisions.get(fingerprint, [])
+    if len(matching) != 1:
+        return False, None
+
+    decision = matching[0]
+    required_sources = {item["source_name"] for item in provenance}
+    reviewed_sources = set(decision.get("reviewed_sources") or [])
+    evidence_url = str(decision.get("evidence_url") or "").strip()
+    rights_basis = str(decision.get("rights_basis") or "").strip()
+    reviewer = str(decision.get("reviewer") or "").strip()
+    reviewed_at = str(decision.get("reviewed_at") or "").strip()
+
+    valid = (
+        decision.get("decision") == "APPROVED"
+        and decision.get("approved_for_training") is True
+        and bool(reviewer)
+        and bool(reviewed_at)
+        and bool(rights_basis)
+        and evidence_url.startswith("https://")
+        and required_sources.issubset(reviewed_sources)
+    )
+    return valid, decision if valid else None
+
+
 def main():
     print("=" * 64)
     print("KESTREL — UNIFIED TRAINING CORPUS PREPARATION")
@@ -89,6 +128,7 @@ def main():
     source_rights = {}
     for source in SOURCES:
         source_rights[source["name"]] = load_rights(source["rights"])
+    manual_decisions = load_manual_decisions()
 
     merged = {}
     source_counts = Counter()
@@ -162,12 +202,16 @@ def main():
 
             # Approval is conservative: every known provenance for this exact
             # text must have a matching hash and an explicit approval record.
-            provenance_approved = all(
+            source_registry_approved = all(
                 item["hash_matches_source_record"]
                 and bool(item["rights_records"])
                 and all(explicitly_approved(r) for r in item["rights_records"])
                 for item in provenance
             )
+            manual_approved, manual_decision = valid_manual_approval(
+                manual_decisions, fingerprint, provenance
+            )
+            provenance_approved = source_registry_approved or manual_approved
 
             rights_status = (
                 "APPROVED" if provenance_approved else "REVIEW_REQUIRED"
@@ -207,11 +251,17 @@ def main():
                     )
                 ),
                 "provenance": provenance,
+                "manual_review_decision": manual_decision,
                 "review_notes": (
-                    "Approval preserved from every matching source registry."
-                    if provenance_approved
-                    else "Training blocked: at least one provenance is missing, "
-                         "unverified, hash-mismatched, or not explicitly approved."
+                    "Approved by an explicit manual decision with evidence and "
+                    "all source provenances covered."
+                    if manual_approved
+                    else (
+                        "Approval preserved from every matching source registry."
+                        if source_registry_approved
+                        else "Training blocked: at least one provenance is missing, "
+                             "unverified, hash-mismatched, or not explicitly approved."
+                    )
                 ),
             }
             rights_out.write(
@@ -238,10 +288,13 @@ def main():
         "training_eligible": False,
         "output_data": str(OUTPUT_DATA.relative_to(ROOT)),
         "output_rights_registry": str(OUTPUT_RIGHTS.relative_to(ROOT)),
+        "manual_decisions_file": str(MANUAL_DECISIONS.relative_to(ROOT)),
+        "manual_decisions_loaded": sum(len(items) for items in manual_decisions.values()),
         "policy": (
-            "No licence is inferred from dataset membership. Every provenance "
-            "must have a matching hash and explicit APPROVED status plus "
-            "approved_for_training=true. Conflicts fail closed."
+            "No licence is inferred from dataset membership. Approval requires "
+            "an explicit source-registry approval or one valid manual decision "
+            "with HTTPS evidence, reviewer, review date, rights basis, and all "
+            "current source provenances covered. Conflicts fail closed."
         ),
     }
 
